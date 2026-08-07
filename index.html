@@ -249,38 +249,146 @@
   }
 
   // --- Géolocalisation en direct ---
-  if ('geolocation' in navigator) {
-    navigator.geolocation.watchPosition(function(pos){
-      var lat = pos.coords.latitude, lng = pos.coords.longitude;
-      myPos = [lat, lng];
-      locateBtn.classList.add('active');
+var watching = false;
 
-      if (!meMarker){
-        meMarker = L.marker(myPos, { icon: meIcon, zIndexOffset: 500 }).addTo(map);
-      } else {
-        meMarker.setLatLng(myPos);
-      }
-      var acc = pos.coords.accuracy || 30;
-      if (!meCircle){
-        meCircle = L.circle(myPos, { radius: acc, color: '#3654ff', weight: 1, fillColor: '#3654ff', fillOpacity: 0.08 }).addTo(map);
-      } else {
-        meCircle.setLatLng(myPos).setRadius(acc);
-      }
-
-      if (!hasCentered){
-        hasCentered = true;
-        map.setView(myPos, 15);
-      }
-    }, function(err){
-      setHint('Autorise la localisation pour te voir sur la carte', true);
-    }, { enableHighAccuracy: true, maximumAge: 5000 });
-  } else {
+function startLocation() {
+  if (!('geolocation' in navigator)) {
     setHint('Géolocalisation indisponible sur ce navigateur', true);
+    return;
   }
 
-  locateBtn.addEventListener('click', function(){
-    if (myPos) map.setView(myPos, 16);
+  setHint('Demande de localisation…', false);
+
+  // Cette première demande est déclenchée directement par
+  // l'action de l'utilisateur sur le bouton.
+  navigator.geolocation.getCurrentPosition(function(pos) {
+    updatePosition(pos);
+
+    // Une fois la permission accordée, on suit la position en direct.
+    if (!watching) {
+      watching = true;
+
+      navigator.geolocation.watchPosition(
+        updatePosition,
+        locationError,
+        {
+          enableHighAccuracy: true,
+          maximumAge: 5000,
+          timeout: 15000
+        }
+      );
+    }
+
+  }, locationError, {
+    enableHighAccuracy: true,
+    maximumAge: 5000,
+    timeout: 15000
   });
+}
+
+function updatePosition(pos) {
+  var lat = pos.coords.latitude;
+  var lng = pos.coords.longitude;
+
+  myPos = [lat, lng];
+  locateBtn.classList.add('active');
+
+  if (!meMarker) {
+    meMarker = L.marker(myPos, {
+      icon: meIcon,
+      zIndexOffset: 500
+    }).addTo(map);
+  } else {
+    meMarker.setLatLng(myPos);
+  }
+
+  var acc = pos.coords.accuracy || 30;
+
+  if (!meCircle) {
+    meCircle = L.circle(myPos, {
+      radius: acc,
+      color: '#3654ff',
+      weight: 1,
+      fillColor: '#3654ff',
+      fillOpacity: 0.08
+    }).addTo(map);
+  } else {
+    meCircle
+      .setLatLng(myPos)
+      .setRadius(acc);
+  }
+
+  if (!hasCentered) {
+    hasCentered = true;
+    map.setView(myPos, 15);
+    setHint('Position trouvée — touche la carte pour choisir une destination', false);
+
+    setTimeout(function() {
+      hint.classList.add('hidden');
+    }, 3000);
+  }
+}
+
+function locationError(err) {
+  console.log('Erreur géolocalisation:', err);
+
+  if (err.code === 1) {
+    setHint('Localisation refusée. Autorise-la pour ce site.', true);
+  } else if (err.code === 2) {
+    setHint('Position impossible à déterminer.', true);
+  } else if (err.code === 3) {
+    setHint('La localisation met trop de temps à répondre.', true);
+  } else {
+    setHint('Impossible d’obtenir ta position.', true);
+  }
+}
+
+// Le bouton demande explicitement la localisation.
+locateBtn.addEventListener('click', function() {
+  if (myPos) {
+    map.setView(myPos, 16);
+  } else {
+    startLocation();
+  }
+});
+
+// On tente aussi automatiquement au chargement.
+// Si le navigateur a déjà donné la permission, ça fonctionne immédiatement.
+// S'il doit afficher une demande de permission, le bouton reste disponible.
+if ('geolocation' in navigator) {
+  navigator.geolocation.getCurrentPosition(
+    function(pos) {
+      updatePosition(pos);
+
+      if (!watching) {
+        watching = true;
+        navigator.geolocation.watchPosition(
+          updatePosition,
+          locationError,
+          {
+            enableHighAccuracy: true,
+            maximumAge: 5000,
+            timeout: 15000
+          }
+        );
+      }
+    },
+    function(err) {
+      // On ne bloque pas l'interface : l'utilisateur peut
+      // appuyer sur le bouton 📍 pour réessayer.
+      if (err.code === 1) {
+        setHint('Appuie sur 📍 pour activer la localisation', true);
+      } else {
+        setHint('Appuie sur 📍 pour obtenir ta position', false);
+      }
+    },
+    {
+      enableHighAccuracy: true,
+      maximumAge: 5000,
+      timeout: 15000
+    }
+  );
+}
 
   // --- Choix de la destination + calcul d'itinéraire ---
   map.on('click', function(e){
